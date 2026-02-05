@@ -346,11 +346,19 @@ SIMD（单指令多数据）是一类可以在单条指令中对多个数据元�
 
 用任何你喜欢的方法优化你的推理实现，并报告性能提升情况。
 
+<<<<<<< HEAD
 ## 项目#2：在 LLAISYS 中集成 CUDA，适配两款CUDA或类CUDA平台(以下统称CUDA)
 
 这个项目不依赖 ``项目#1``。需要选择 Nvidia、天数、摩尔、沐曦中的至少两款平台。
 
 本次训练营提供了以上四种平台的算力，可以在官方进行申请算力，并用 CUDA 加速模型推理。在动手前，先深入理解 LLAISYS 框架。
+=======
+## 项目#2：在 LLAISYS 中集成 CUDA
+
+这个项目不依赖 ``项目#1``。如果你愿意，也可以选择 Nvidia GPU 以外的平台。
+
+如果你有 Nvidia GPU，可以用 CUDA 加速模型推理。在动手前，先深入理解 LLAISYS 框架。
+>>>>>>> 2901baa (init: upload code without model weights)
 
 事实上，LLAISYS 是一个支持同构硬件的框架。使用时，每个线程会创建一个线程唯一的 **Context** 对象，管理该线程使用的所有设备 **Runtime**。**Runtime** 对象是设备的资源管理器，**Context** 会为每个设备（以延迟初始化的方式）创建唯一的 **Runtime**。你可以用 ``setDevice`` 在不同设备间切换，每个线程同一时间只会激活一个设备。详情见 ``src/core/context.hpp``。
 
@@ -430,3 +438,178 @@ python test/test_infer.py --model [dir_path/to/model] --test --device nvidia
 ## 项目#6：支持新模型
 
 在 LLAISYS 中支持除作业所用模型以外的其他模型。
+<<<<<<< HEAD
+=======
+
+---
+
+## 开发日志：Bug 修复记录（2026-01-20）
+
+本小节记录本次排障与修复的全过程，方便后续回溯与复现。
+
+### 0. 复现环境
+
+- 平台：Windows + WSL2（Ubuntu-22.04）
+- 构建：xmake（release）
+- 运行测试：通过 `PYTHONPATH=python` 强制使用仓库内的 Python 包（避免误导入 site-packages 的旧版本）
+
+### 1. Tensor.load 报 “Unimplemented function”（导入了错误的包）
+
+**现象**
+
+- 运行 `python3 test/test_tensor.py` 时，`load()` 触发：
+  - `[ERROR] Unimplemented function from load ...`
+
+**根因**
+
+- Python 实际导入的是用户目录 `site-packages` 下的旧版 `llaisys`，该版本的 C++ 后端仍包含 `TO_BE_IMPLEMENTED()`。
+
+**解决方式（无需改代码）**
+
+- 使用仓库内 Python 包运行：
+
+```bash
+cd /mnt/d/study/offer_job/Infinitensor2025/llaisys
+PYTHONPATH=python python3 test/test_tensor.py
+```
+
+- 或者安装为 editable（仍建议每次改 C++ 后 `xmake install -o .` 以更新 so）：
+
+```bash
+pip3 install -e python
+python3 test/test_tensor.py
+```
+
+### 2. Argmax 编译错误：`cpu` has not been declared
+
+**现象**
+
+- 编译时报错：`src/ops/argmax/op.cpp: error: 'cpu' has not been declared`。
+
+**根因**
+
+- `op.cpp` 调用了 `cpu::argmax(...)`，但未包含对应 CPU kernel 头文件，导致 `llaisys::ops::cpu` 命名空间中的声明不可见。
+
+**修复**
+
+- 在 [argmax/op.cpp](src/ops/argmax/op.cpp) 增加：
+  - `#include "cpu/argmax_cpu.hpp"`
+
+### 3. RMSNorm 递归 include：`#include nested depth 200 exceeds maximum`
+
+**现象**
+
+- 编译时报错：`src/ops/rms_norm/op.hpp: #include nested depth 200 exceeds maximum of 200`。
+- 同时运行时还会遇到 `TO_BE_IMPLEMENTED()`。
+
+**根因**
+
+- `src/ops/rms_norm/op.hpp` 自包含 `#include "op.hpp"` 且无 include guard，导致无限递归包含。
+- `src/ops/rms_norm/op.cpp` 中 `rms_norm` 仍为 `TO_BE_IMPLEMENTED()`。
+
+**修复**
+
+- 将 [rms_norm/op.hpp](src/ops/rms_norm/op.hpp) 改为：
+  - 添加 `#pragma once`
+  - 只保留函数声明（实现放到 `.cpp`）
+- 在 [rms_norm/op.cpp](src/ops/rms_norm/op.cpp) 中实现：
+  - 形状/dtype/contiguous/device 检查
+  - CPU 路径调用 `cpu::rms_norm(...)`
+
+**验证**
+
+```bash
+xmake f -m release && xmake -j
+xmake install -o .
+PYTHONPATH=python python3 test/ops/rms_norm.py
+```
+
+### 4. RoPE 数值误差：与 Torch allclose 失败
+
+**现象**
+
+- `test/ops/rope.py` 中，大 shape（`(512, 4, 4096)`）的 f32 用例 `allclose` 失败。
+
+**根因**
+
+- CPU RoPE 实现中 `inv_freq/phi/sin/cos` 全程使用 `float`，在大位置 id 与高维（尤其是 trig 计算）下会出现累计误差；最大绝对误差会超过测试设定的 `atol/rtol`。
+
+**修复**
+
+- 在 [rope_cpu.cpp](src/ops/rope/cpu/rope_cpu.cpp) 中：
+  - `inv_freq` 改为 `double`
+  - `pos/phi/sin/cos/ap/bp` 用 `double` 计算
+  - 写回 tensor 时再转换回 `float`/`fp16`/`bf16`
+
+**验证**
+
+```bash
+xmake f -m release && xmake -j
+xmake install -o .
+PYTHONPATH=python python3 test/ops/rope.py
+```
+
+### 5. SwiGLU 结果不一致：实现少乘了 `gate`
+
+**现象**
+
+- `test/ops/swiglu.py` 中，LLAISYS 的输出与 Torch 对不上。
+
+**根因**
+
+- 作业定义：
+  - `out = up * (gate / (1 + exp(-gate))) = up * gate * sigmoid(gate)`
+- CPU 实现只做了 `out = up * sigmoid(gate)`，漏掉了 `gate` 这一因子。
+
+**修复**
+
+- 在 [swiglu_cpu.cpp](src/ops/swiglu/cpu/swiglu_cpu.cpp) 中，将逐元素计算改为：
+  - `out[i] = up[i] * gate[i] * sigmoid(gate[i])`
+
+**验证**
+
+```bash
+xmake f -m release && xmake -j
+xmake install -o .
+PYTHONPATH=python python3 test/ops/swiglu.py --device cpu
+```
+
+### 6. 额外排障：导入 `llaisys` 时因缺少依赖导致算子测试无法启动
+
+**现象**
+
+- 仅想跑算子测试时，`import llaisys` 会间接导入 `models/qwen2.py`，从而报错：
+  - `ModuleNotFoundError: No module named 'safetensors'`
+
+**根因**
+
+- [python/llaisys/__init__.py](python/llaisys/__init__.py) 默认导入 `models`，而模型推理依赖并非算子作业的必备依赖。
+
+**修复**
+
+- 将 `models` 改为可选导入：缺少依赖时不影响 `Tensor/Ops` 的使用；安装齐依赖后仍可正常使用 `models`。
+
+### 7. Rearrange 编译错误：`std::memcpy` 未声明
+
+**现象**
+
+- Windows + MSVC 下编译报错：
+  - `error: ‘memcpy’ is not a member of ‘std’; did you mean ‘wmemcpy’?`
+
+**根因**
+
+- [rearrange_cpu.cpp](src/ops/rearrange/cpu/rearrange_cpu.cpp) 使用了 `std::memcpy`，但缺少 `<cstring>` 头文件（部分编译器不会通过间接包含提供声明）。
+
+**修复**
+
+- 在 [rearrange_cpu.cpp](src/ops/rearrange/cpu/rearrange_cpu.cpp) 增加：
+  - `#include <cstring>`（提供 `std::memcpy` 声明）
+  - 同时补上 `#include <functional>`（显式声明 `std::multiplies`，避免依赖间接包含）
+
+**验证**
+
+```bash
+xmake -v
+xmake install -v
+```
+>>>>>>> 2901baa (init: upload code without model weights)

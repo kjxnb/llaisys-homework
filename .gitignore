@@ -31,6 +31,13 @@ cache/
 #GGUF
 *.gguf
 
+<<<<<<< HEAD
+=======
+# Model weights (too large for GitHub/LFS in many cases)
+DeepSeek-R1-Distill-Qwen-1.5B/
+*.safetensors
+
+>>>>>>> 2901baa (init: upload code without model weights)
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
@@ -87,4 +94,8 @@ htmlcov/
 # Windows
 Thumbs.db
 ehthumbs.db
+<<<<<<< HEAD
 desktop.ini
+=======
+desktop.ini
+>>>>>>> 2901baa (init: upload code without model weights)

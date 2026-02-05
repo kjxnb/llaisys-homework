@@ -164,11 +164,37 @@ void Tensor::debug() const {
 }
 
 bool Tensor::isContiguous() const {
+<<<<<<< HEAD
     TO_BE_IMPLEMENTED();
+=======
+    const auto &shp = _meta.shape;
+    const auto &st  = _meta.strides;
+
+    // 维度不一致属于 meta 异常
+    if (shp.size() != st.size()) return false;
+    // 0-d tensor（标量）通常视为 contiguous
+    if (shp.empty()) return true;
+
+    // expected 是“当前维度应该有的元素步长”
+    ptrdiff_t expected = 1;
+
+    // 从最后一维往前检查
+    for (int i = (int)shp.size() - 1; i >= 0; --i) {
+        if (shp[i] == 1) {
+            // 这一维只有一个元素，stride 取什么都不影响连续性，放宽
+            continue;
+        }
+        if (st[i] != expected) {
+            return false;
+        }
+        expected *= (ptrdiff_t)shp[i];
+    }
+>>>>>>> 2901baa (init: upload code without model weights)
     return true;
 }
 
 tensor_t Tensor::permute(const std::vector<size_t> &order) const {
+<<<<<<< HEAD
     TO_BE_IMPLEMENTED();
     return std::shared_ptr<Tensor>(new Tensor(_meta, _storage));
 }
@@ -185,6 +211,104 @@ tensor_t Tensor::slice(size_t dim, size_t start, size_t end) const {
 
 void Tensor::load(const void *src_) {
     TO_BE_IMPLEMENTED();
+=======
+    const size_t n = this->ndim();
+    if (order.size() != n) {
+        throw std::runtime_error("permute: order size mismatch");
+    }
+
+    // 检查 order 是否是 0..n-1 的一个排列
+    std::vector<bool> used(n, false);
+    for (size_t i = 0; i < n; ++i) {
+        if (order[i] >= n) {
+            throw std::runtime_error("permute: index out of range");
+        }
+        if (used[order[i]]) {
+            throw std::runtime_error("permute: duplicate index in order");
+        }
+        used[order[i]] = true;
+    }
+
+    // 新 shape / strides：按照 order 重新排列
+    std::vector<size_t> newShape(n);
+    std::vector<ptrdiff_t> newStrides(n);
+    for (size_t i = 0; i < n; ++i) {
+        newShape[i] = _meta.shape[order[i]];
+        newStrides[i] = _meta.strides[order[i]];
+    }
+
+    TensorMeta meta{this->dtype(), std::move(newShape), std::move(newStrides)};
+    return std::shared_ptr<Tensor>(new Tensor(std::move(meta), _storage, _offset));
+}
+
+tensor_t Tensor::view(const std::vector<size_t> &newShape) const {
+    // 1) 检查 numel 一致
+    size_t newNumel = std::accumulate(
+        newShape.begin(), newShape.end(),
+        size_t(1), std::multiplies<size_t>());
+
+    if (newNumel != this->numel()) {
+        throw std::runtime_error("view: numel mismatch");
+    }
+
+    // 2) 检查布局兼容：本作业里要求原 tensor 必须连续
+    if (!this->isContiguous()) {
+        throw std::runtime_error("view: tensor is not contiguous");
+    }
+
+    // 3) 计算新 shape 对应的 contiguous strides（注意：stride 单位是“元素”）
+    std::vector<ptrdiff_t> newStrides(newShape.size());
+    ptrdiff_t stride = 1;
+    for (size_t i = 1; i <= newShape.size(); ++i) {
+        newStrides[newShape.size() - i] = stride;
+        stride *= static_cast<ptrdiff_t>(newShape[newShape.size() - i]);
+    }
+
+    // 4) 共享同一块 storage + 保留 offset，只改 meta
+    TensorMeta meta{this->dtype(), newShape, newStrides};
+    return std::shared_ptr<Tensor>(new Tensor(std::move(meta), _storage, _offset));
+}
+
+tensor_t Tensor::slice(size_t dim, size_t start, size_t end) const {
+    const size_t n = this->ndim();
+    if (dim >= n) {
+        throw std::runtime_error("slice: dim out of range");
+    }
+    if (start > end) {
+        throw std::runtime_error("slice: start > end");
+    }
+    if (end > _meta.shape[dim]) {
+        throw std::runtime_error("slice: end out of range");
+    }
+
+    // 新 shape：只改变被切的那一维长度
+    TensorMeta meta = _meta;               // 复制原 meta（shape/strides）
+    meta.shape[dim] = end - start;         // 切片后的长度
+
+    // 新 offset：沿 dim 方向平移 start 个单位
+    // 注意 strides 的单位是“元素”，offset 单位是“字节”
+    size_t byteOffset = _offset + start * static_cast<size_t>(_meta.strides[dim]) * this->elementSize();
+
+    return std::shared_ptr<Tensor>(new Tensor(std::move(meta), _storage, byteOffset));
+}
+
+
+void Tensor::load(const void *src_) {
+    if (!src_) throw std::runtime_error("load: src is null");
+
+    core::context().setDevice(this->deviceType(), this->deviceId());
+    size_t bytes = this->numel() * this->elementSize();
+
+    if (this->deviceType() == LLAISYS_DEVICE_CPU) {
+        std::memcpy(this->data(), src_, bytes);
+    } else {
+        core::context().runtime().api()->memcpy_sync(
+            this->data(),          // dst: device
+            src_,                  // src: host
+            bytes,
+            LLAISYS_MEMCPY_H2D);
+    }
+>>>>>>> 2901baa (init: upload code without model weights)
 }
 
 tensor_t Tensor::contiguous() const {

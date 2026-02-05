@@ -17,7 +17,11 @@ private:
     TensorMeta _meta;
     core::storage_t _storage;
     size_t _offset;
+<<<<<<< HEAD
     Tensor(TensorMeta meta, core::storage_t storage, size_t offset = 0);
+=======
+    Tensor(TensorMeta meta, core::storage_t storage, size_t offset = 0);    
+>>>>>>> 2901baa (init: upload code without model weights)
 
 public:
     static tensor_t create(
